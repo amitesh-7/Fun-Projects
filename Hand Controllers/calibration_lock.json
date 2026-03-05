@@ -1,0 +1,15 @@
+{
+  "hand_ratios": {
+    "middle_to_palm": 2.6856777928795266,
+    "index_to_palm": 2.6754523562448957,
+    "ring_to_palm": 2.5799598638939387,
+    "pinky_to_palm": 2.338474164799879,
+    "thumb_to_palm": 1.9054650672694287,
+    "index_pinky_span": 1.856291508012621,
+    "thumb_pinky_span": 2.862164830877022,
+    "index_to_middle": 0.9988362672308476,
+    "ring_to_middle": 0.9596060689273165,
+    "pinky_to_middle": 0.871248358850097
+  },
+  "profile": "lock"
+}

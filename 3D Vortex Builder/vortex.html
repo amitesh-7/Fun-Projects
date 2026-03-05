@@ -1,0 +1,1163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>3D Voxel Block Builder - Hand Gesture Control</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        background: #0a0a0f;
+        overflow: hidden;
+        font-family: "Segoe UI", "Courier New", monospace;
+        color: #fff;
+      }
+
+      /* Video feed (mirrored, background) */
+      #input_video {
+        position: absolute;
+        width: 100vw;
+        height: 100vh;
+        object-fit: cover;
+        transform: scaleX(-1);
+        z-index: 1;
+        opacity: 0.4;
+      }
+
+      /* Three.js 3D canvas */
+      #three_canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 5;
+        pointer-events: none;
+      }
+
+      /* Hand tracking overlay (mirrored to match video) */
+      #hand_canvas {
+        position: absolute;
+        width: 100vw;
+        height: 100vh;
+        z-index: 10;
+        transform: scaleX(-1);
+        pointer-events: none;
+      }
+
+      /* Main UI Panel */
+      #ui {
+        position: absolute;
+        top: 20px;
+        left: 20px;
+        z-index: 100;
+        background: rgba(0, 10, 20, 0.85);
+        border: 1px solid #00f0ff;
+        border-left: 4px solid #00f0ff;
+        padding: 20px;
+        min-width: 280px;
+        box-shadow: 0 0 30px rgba(0, 240, 255, 0.3);
+      }
+
+      .ui-title {
+        font-size: 18px;
+        font-weight: bold;
+        color: #00f0ff;
+        text-shadow: 0 0 10px #00f0ff;
+        margin-bottom: 15px;
+        letter-spacing: 2px;
+      }
+
+      .ui-row {
+        display: flex;
+        justify-content: space-between;
+        margin: 8px 0;
+        font-size: 13px;
+      }
+
+      .ui-label {
+        color: #888;
+      }
+      .ui-value {
+        color: #fff;
+        font-weight: bold;
+      }
+      .ui-value.active {
+        color: #00ff88;
+      }
+      .ui-value.warning {
+        color: #ffaa00;
+      }
+      .ui-value.danger {
+        color: #ff3366;
+      }
+
+      .ui-divider {
+        border-top: 1px solid #333;
+        margin: 12px 0;
+      }
+
+      /* Block Type Selector */
+      #block-selector {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+
+      .block-btn {
+        width: 35px;
+        height: 35px;
+        border: 2px solid #444;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+
+      .block-btn:hover {
+        transform: scale(1.1);
+      }
+      .block-btn.selected {
+        border-color: #00f0ff;
+        box-shadow: 0 0 10px #00f0ff;
+      }
+
+      /* Gesture Guide */
+      #gesture-guide {
+        position: absolute;
+        bottom: 20px;
+        left: 20px;
+        z-index: 100;
+        background: rgba(0, 10, 20, 0.85);
+        border: 1px solid #00f0ff;
+        padding: 15px;
+        font-size: 11px;
+        max-width: 400px;
+      }
+
+      .gesture-row {
+        display: flex;
+        align-items: center;
+        margin: 5px 0;
+        gap: 10px;
+      }
+
+      .gesture-icon {
+        width: 24px;
+        height: 24px;
+        border: 1px solid #00f0ff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+      }
+
+      .gesture-key {
+        color: #00f0ff;
+        font-weight: bold;
+      }
+      .gesture-desc {
+        color: #aaa;
+      }
+
+      /* Stats Panel (top right) */
+      #stats {
+        position: absolute;
+        top: 20px;
+        right: 20px;
+        z-index: 100;
+        background: rgba(0, 10, 20, 0.85);
+        border: 1px solid #00f0ff;
+        padding: 15px;
+        text-align: right;
+      }
+
+      #fps {
+        font-size: 24px;
+        color: #00ff88;
+      }
+
+      /* Progress indicator (center) */
+      #progress-indicator {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        z-index: 50;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+
+      #progress-indicator.visible {
+        opacity: 1;
+      }
+
+      /* Loading screen */
+      #loading {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: #0a0a0f;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #loading.hidden {
+        display: none;
+      }
+
+      .loader {
+        width: 60px;
+        height: 60px;
+        border: 3px solid #333;
+        border-top-color: #00f0ff;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .load-text {
+        margin-top: 20px;
+        color: #00f0ff;
+        letter-spacing: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Loading Screen -->
+    <div id="loading">
+      <div class="loader"></div>
+      <div class="load-text">INITIALIZING HAND TRACKING...</div>
+    </div>
+
+    <!-- Main UI Panel -->
+    <div id="ui">
+      <div class="ui-title">🧊 VOXEL ARCHITECT</div>
+
+      <div class="ui-row">
+        <span class="ui-label">STATUS</span>
+        <span id="status" class="ui-value">SCANNING</span>
+      </div>
+
+      <div class="ui-row">
+        <span class="ui-label">MODE</span>
+        <span id="mode" class="ui-value">NAVIGATE</span>
+      </div>
+
+      <div class="ui-row">
+        <span class="ui-label">VOXELS</span>
+        <span id="voxel-count" class="ui-value">0</span>
+      </div>
+
+      <div class="ui-row">
+        <span class="ui-label">HANDS</span>
+        <span id="hand-count" class="ui-value">0</span>
+      </div>
+
+      <div class="ui-divider"></div>
+
+      <div class="ui-label">BLOCK COLOR</div>
+      <div id="block-selector">
+        <div
+          class="block-btn selected"
+          data-color="0x00f0ff"
+          style="background: #00f0ff"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0xff3366"
+          style="background: #ff3366"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0x00ff88"
+          style="background: #00ff88"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0xffaa00"
+          style="background: #ffaa00"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0xaa44ff"
+          style="background: #aa44ff"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0xff6600"
+          style="background: #ff6600"
+        ></div>
+        <div
+          class="block-btn"
+          data-color="0xffffff"
+          style="background: #ffffff"
+        ></div>
+      </div>
+    </div>
+
+    <!-- Stats Panel -->
+    <div id="stats">
+      <div id="fps">-- FPS</div>
+      <div style="font-size: 11px; color: #666">RENDER</div>
+    </div>
+
+    <!-- Gesture Guide -->
+    <div id="gesture-guide">
+      <div style="color: #00f0ff; font-weight: bold; margin-bottom: 10px">
+        GESTURE CONTROLS
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">👌</div>
+        <span class="gesture-key">R-PINCH (0.5s)</span>
+        <span class="gesture-desc">→ Build Mode</span>
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">✋</div>
+        <span class="gesture-key">R-PALM</span>
+        <span class="gesture-desc">→ Commit Blocks</span>
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">✊</div>
+        <span class="gesture-key">L-FIST (0.5s)</span>
+        <span class="gesture-desc">→ Grab & Move</span>
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">👌☝️</div>
+        <span class="gesture-key">L-PINCH + R-POINT</span>
+        <span class="gesture-desc">→ Erase Mode</span>
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">✊✊</div>
+        <span class="gesture-key">2 FISTS (1s)</span>
+        <span class="gesture-desc">→ Reset All</span>
+      </div>
+
+      <div class="gesture-row">
+        <div class="gesture-icon">✋✋</div>
+        <span class="gesture-key">2 PALMS (1s)</span>
+        <span class="gesture-desc">→ Rotate View</span>
+      </div>
+    </div>
+
+    <!-- Progress Indicator -->
+    <canvas id="progress-indicator" width="100" height="100"></canvas>
+
+    <!-- Video & Canvas Layers -->
+    <video id="input_video" autoplay playsinline></video>
+    <canvas id="three_canvas"></canvas>
+    <canvas id="hand_canvas"></canvas>
+
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+      // =============================================================================
+      // CONFIGURATION
+      // =============================================================================
+      const CONFIG = {
+        // Grid
+        gridSize: 1.2,
+        gridExtent: 20,
+
+        // Timings (ms)
+        GRAB_HOLD: 500,
+        BUILD_HOLD: 500,
+        ERASE_HOLD: 500,
+        RESET_HOLD: 1000,
+        ROTATE_HOLD: 1000,
+
+        // Detection
+        pinchThreshold: 0.055,
+        smoothingFactor: 0.4,
+        depthSmoothing: 0.1,
+
+        // Colors
+        defaultBlockColor: 0x00f0ff,
+        crosshairColor: 0x00f0ff,
+        eraseColor: 0xff3333,
+        gridColor: 0x222233,
+      };
+
+      // =============================================================================
+      // DOM ELEMENTS
+      // =============================================================================
+      const videoElement = document.getElementById("input_video");
+      const handCanvas = document.getElementById("hand_canvas");
+      const handCtx = handCanvas.getContext("2d");
+      const progressCanvas = document.getElementById("progress-indicator");
+      const progressCtx = progressCanvas.getContext("2d");
+      const loadingEl = document.getElementById("loading");
+
+      // UI Elements
+      const statusEl = document.getElementById("status");
+      const modeEl = document.getElementById("mode");
+      const voxelCountEl = document.getElementById("voxel-count");
+      const handCountEl = document.getElementById("hand-count");
+      const fpsEl = document.getElementById("fps");
+      const progressIndicator = document.getElementById("progress-indicator");
+
+      // =============================================================================
+      // THREE.JS SETUP
+      // =============================================================================
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(
+        50,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000,
+      );
+      const renderer = new THREE.WebGLRenderer({
+        canvas: document.getElementById("three_canvas"),
+        antialias: true,
+        alpha: true,
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(window.devicePixelRatio);
+
+      // Voxel container
+      const voxelGroup = new THREE.Group();
+      scene.add(voxelGroup);
+
+      // Sketch preview group (wireframes before commit)
+      const sketchGroup = new THREE.Group();
+      voxelGroup.add(sketchGroup);
+
+      // Crosshair cursor
+      const crosshair = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          CONFIG.gridSize,
+          CONFIG.gridSize,
+          CONFIG.gridSize,
+        ),
+        new THREE.MeshBasicMaterial({
+          color: CONFIG.crosshairColor,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.6,
+        }),
+      );
+      crosshair.visible = false;
+      scene.add(crosshair);
+
+      // Grid helper
+      const gridHelper = new THREE.GridHelper(
+        CONFIG.gridExtent,
+        CONFIG.gridExtent / CONFIG.gridSize,
+        0x00f0ff,
+        0x111122,
+      );
+      gridHelper.position.y = -5;
+      scene.add(gridHelper);
+
+      // Lighting
+      scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+      const mainLight = new THREE.DirectionalLight(0x00f0ff, 0.8);
+      mainLight.position.set(5, 10, 5);
+      scene.add(mainLight);
+      const fillLight = new THREE.DirectionalLight(0xff6600, 0.3);
+      fillLight.position.set(-5, -5, -5);
+      scene.add(fillLight);
+
+      // Camera position
+      camera.position.set(0, 5, 25);
+      camera.lookAt(0, 0, 0);
+
+      // =============================================================================
+      // STATE
+      // =============================================================================
+      let currentBlockColor = CONFIG.defaultBlockColor;
+      const placedVoxels = new Map(); // key -> mesh
+      const sketchKeys = new Set();
+
+      // Smoothed landmarks per hand
+      const smoothedLandmarks = { Left: [], Right: [] };
+
+      // Gesture states
+      let isGrabbing = false;
+      let isBuilding = false;
+      let isErasing = false;
+
+      // Timers
+      let grabTimer = 0;
+      let buildTimer = 0;
+      let eraseTimer = 0;
+      let resetTimer = 0;
+      let rotateTimer = 0;
+
+      // Building state
+      let startPinchPos = null;
+      let activeAxis = null;
+      let grabOffset = new THREE.Vector3();
+
+      // FPS tracking
+      let frameCount = 0;
+      let lastFpsTime = performance.now();
+
+      // =============================================================================
+      // UTILITY FUNCTIONS
+      // =============================================================================
+      function getDist(p1, p2) {
+        const dx = p1.x - p2.x;
+        const dy = p1.y - p2.y;
+        const dz = (p1.z || 0) - (p2.z || 0);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+      }
+
+      function snapToGrid(value) {
+        return Math.round(value / CONFIG.gridSize) * CONFIG.gridSize;
+      }
+
+      function getVoxelKey(x, y, z) {
+        return `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`;
+      }
+
+      function landmarkToWorld(landmark) {
+        // Convert normalized coordinates to Three.js world space
+        return new THREE.Vector3(
+          (0.5 - landmark.x) * 25,
+          (0.5 - landmark.y) * 18,
+          -(landmark.z || 0) * 25,
+        );
+      }
+
+      // =============================================================================
+      // BLOCK CREATION
+      // =============================================================================
+      function createSketchBlock(x, y, z) {
+        const geometry = new THREE.BoxGeometry(
+          CONFIG.gridSize * 0.95,
+          CONFIG.gridSize * 0.95,
+          CONFIG.gridSize * 0.95,
+        );
+        const material = new THREE.MeshBasicMaterial({
+          color: currentBlockColor,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.7,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+        return mesh;
+      }
+
+      function createFinalBlock(x, y, z) {
+        const geometry = new THREE.BoxGeometry(
+          CONFIG.gridSize * 0.92,
+          CONFIG.gridSize * 0.92,
+          CONFIG.gridSize * 0.92,
+        );
+
+        // Get color components for emissive
+        const color = new THREE.Color(currentBlockColor);
+
+        const material = new THREE.MeshPhongMaterial({
+          color: 0x111122,
+          emissive: currentBlockColor,
+          emissiveIntensity: 0.5,
+          transparent: true,
+          opacity: 0.9,
+          shininess: 100,
+        });
+
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+
+        // Add edge wireframe
+        const edges = new THREE.EdgesGeometry(geometry);
+        const line = new THREE.LineSegments(
+          edges,
+          new THREE.LineBasicMaterial({ color: currentBlockColor }),
+        );
+        mesh.add(line);
+
+        return mesh;
+      }
+
+      function addSketchVoxel(x, y, z) {
+        const key = getVoxelKey(x, y, z);
+        if (sketchKeys.has(key) || placedVoxels.has(key)) return;
+
+        const mesh = createSketchBlock(x, y, z);
+        sketchGroup.add(mesh);
+        sketchKeys.add(key);
+      }
+
+      function commitSketch() {
+        while (sketchGroup.children.length > 0) {
+          const sketch = sketchGroup.children[0];
+          const key = getVoxelKey(
+            sketch.position.x,
+            sketch.position.y,
+            sketch.position.z,
+          );
+
+          const finalBlock = createFinalBlock(
+            sketch.position.x,
+            sketch.position.y,
+            sketch.position.z,
+          );
+          voxelGroup.add(finalBlock);
+          placedVoxels.set(key, finalBlock);
+
+          sketchGroup.remove(sketch);
+        }
+        sketchKeys.clear();
+        updateVoxelCount();
+      }
+
+      function clearSketch() {
+        while (sketchGroup.children.length > 0) {
+          sketchGroup.remove(sketchGroup.children[0]);
+        }
+        sketchKeys.clear();
+      }
+
+      function eraseVoxelAt(x, y, z) {
+        const key = getVoxelKey(x, y, z);
+        if (placedVoxels.has(key)) {
+          const mesh = placedVoxels.get(key);
+          voxelGroup.remove(mesh);
+          placedVoxels.delete(key);
+          updateVoxelCount();
+          return true;
+        }
+        return false;
+      }
+
+      function resetAll() {
+        // Clear all voxels
+        placedVoxels.forEach((mesh) => voxelGroup.remove(mesh));
+        placedVoxels.clear();
+        clearSketch();
+
+        // Reset transforms
+        voxelGroup.position.set(0, 0, 0);
+        voxelGroup.rotation.set(0, 0, 0);
+
+        updateVoxelCount();
+      }
+
+      function updateVoxelCount() {
+        voxelCountEl.textContent = placedVoxels.size;
+      }
+
+      // =============================================================================
+      // PROGRESS CIRCLE DRAWING
+      // =============================================================================
+      function drawProgressCircle(progress, color) {
+        progressCtx.clearRect(0, 0, 100, 100);
+
+        if (progress <= 0) {
+          progressIndicator.classList.remove("visible");
+          return;
+        }
+
+        progressIndicator.classList.add("visible");
+
+        // Background circle
+        progressCtx.beginPath();
+        progressCtx.arc(50, 50, 40, 0, Math.PI * 2);
+        progressCtx.strokeStyle = "rgba(255,255,255,0.2)";
+        progressCtx.lineWidth = 6;
+        progressCtx.stroke();
+
+        // Progress arc
+        progressCtx.beginPath();
+        progressCtx.arc(
+          50,
+          50,
+          40,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * progress,
+        );
+        progressCtx.strokeStyle = color;
+        progressCtx.lineWidth = 6;
+        progressCtx.lineCap = "round";
+        progressCtx.stroke();
+
+        // Percentage text
+        progressCtx.fillStyle = color;
+        progressCtx.font = "bold 18px monospace";
+        progressCtx.textAlign = "center";
+        progressCtx.fillText(Math.round(progress * 100) + "%", 50, 56);
+      }
+
+      // =============================================================================
+      // HAND VISUALIZATION
+      // =============================================================================
+      const HAND_CONNECTIONS = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 4], // Thumb
+        [0, 5],
+        [5, 6],
+        [6, 7],
+        [7, 8], // Index
+        [9, 10],
+        [10, 11],
+        [11, 12], // Middle
+        [13, 14],
+        [14, 15],
+        [15, 16], // Ring
+        [0, 17],
+        [17, 18],
+        [18, 19],
+        [19, 20], // Pinky
+        [5, 9],
+        [9, 13],
+        [13, 17],
+        [0, 5], // Palm
+      ];
+
+      function drawHand(ctx, landmarks, label) {
+        // Smooth landmarks
+        if (
+          !smoothedLandmarks[label] ||
+          smoothedLandmarks[label].length === 0
+        ) {
+          smoothedLandmarks[label] = landmarks.map((p) => ({ ...p }));
+        } else {
+          landmarks.forEach((p, i) => {
+            smoothedLandmarks[label][i].x +=
+              (p.x - smoothedLandmarks[label][i].x) * CONFIG.smoothingFactor;
+            smoothedLandmarks[label][i].y +=
+              (p.y - smoothedLandmarks[label][i].y) * CONFIG.smoothingFactor;
+            smoothedLandmarks[label][i].z +=
+              (p.z - smoothedLandmarks[label][i].z) * CONFIG.depthSmoothing;
+          });
+        }
+
+        const pts = smoothedLandmarks[label];
+        const color = label === "Left" ? "#ff6600" : "#00f0ff";
+
+        // Draw connections
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = color;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+
+        ctx.beginPath();
+        HAND_CONNECTIONS.forEach(([a, b]) => {
+          ctx.moveTo(pts[a].x * handCanvas.width, pts[a].y * handCanvas.height);
+          ctx.lineTo(pts[b].x * handCanvas.width, pts[b].y * handCanvas.height);
+        });
+        ctx.stroke();
+
+        // Draw landmarks
+        pts.forEach((pt, i) => {
+          const x = pt.x * handCanvas.width;
+          const y = pt.y * handCanvas.height;
+
+          if ([4, 8, 12, 16, 20].includes(i)) {
+            // Fingertips - larger squares
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x - 6, y - 6, 12, 12);
+          } else {
+            // Other joints - small dots
+            ctx.fillStyle = "#fff";
+            ctx.fillRect(x - 2, y - 2, 4, 4);
+          }
+        });
+
+        ctx.shadowBlur = 0;
+      }
+
+      // =============================================================================
+      // GESTURE DETECTION
+      // =============================================================================
+      function isFist(hand) {
+        return (
+          hand[8].y > hand[6].y &&
+          hand[12].y > hand[10].y &&
+          hand[16].y > hand[14].y
+        );
+      }
+
+      function isPalm(hand) {
+        return (
+          hand[8].y < hand[6].y &&
+          hand[12].y < hand[10].y &&
+          hand[20].y < hand[18].y
+        );
+      }
+
+      function isPinching(hand) {
+        return getDist(hand[4], hand[8]) < CONFIG.pinchThreshold;
+      }
+
+      function isPointing(hand) {
+        return (
+          hand[8].y < hand[6].y && // Index up
+          hand[12].y > hand[10].y
+        ); // Middle down
+      }
+
+      // =============================================================================
+      // MAIN PROCESSING LOOP
+      // =============================================================================
+      function onResults(results) {
+        // Clear hand canvas
+        handCtx.clearRect(0, 0, handCanvas.width, handCanvas.height);
+        crosshair.visible = false;
+
+        // Reset state display
+        const deltaTime = 16; // ~60fps
+
+        if (
+          !results.multiHandLandmarks ||
+          results.multiHandLandmarks.length === 0
+        ) {
+          // No hands detected
+          statusEl.textContent = "NO HANDS";
+          statusEl.className = "ui-value warning";
+          handCountEl.textContent = "0";
+
+          // Reset all timers
+          grabTimer = buildTimer = eraseTimer = resetTimer = rotateTimer = 0;
+          isGrabbing = isBuilding = isErasing = false;
+          drawProgressCircle(0, "#fff");
+          return;
+        }
+
+        // Get hands
+        let leftHand = null,
+          rightHand = null;
+
+        results.multiHandedness.forEach((hand, idx) => {
+          const landmarks = results.multiHandLandmarks[idx];
+          drawHand(handCtx, landmarks, hand.label);
+
+          if (hand.label === "Left") leftHand = smoothedLandmarks["Left"];
+          if (hand.label === "Right") rightHand = smoothedLandmarks["Right"];
+        });
+
+        handCountEl.textContent = results.multiHandedness.length;
+        statusEl.textContent = "TRACKING";
+        statusEl.className = "ui-value active";
+
+        // =================================================================
+        // TWO-HAND GESTURES (highest priority)
+        // =================================================================
+        if (leftHand && rightHand) {
+          const lFist = isFist(leftHand);
+          const rFist = isFist(rightHand);
+          const lPalm = isPalm(leftHand);
+          const rPalm = isPalm(rightHand);
+
+          // TWO FISTS = RESET
+          if (lFist && rFist) {
+            rotateTimer = 0;
+            resetTimer += deltaTime;
+
+            const progress = Math.min(resetTimer / CONFIG.RESET_HOLD, 1);
+            drawProgressCircle(progress, "#ff3366");
+
+            if (resetTimer >= CONFIG.RESET_HOLD) {
+              resetAll();
+              modeEl.textContent = "RESET COMPLETE";
+              modeEl.className = "ui-value danger";
+            } else {
+              modeEl.textContent = "RESETTING...";
+              modeEl.className = "ui-value warning";
+            }
+            return;
+          } else {
+            resetTimer = 0;
+          }
+
+          // TWO PALMS = ROTATE
+          if (lPalm && rPalm) {
+            rotateTimer += deltaTime;
+
+            const progress = Math.min(rotateTimer / CONFIG.ROTATE_HOLD, 1);
+            drawProgressCircle(progress, "#00f0ff");
+
+            if (rotateTimer >= CONFIG.ROTATE_HOLD) {
+              // Active rotation mode
+              const dx = rightHand[9].x - leftHand[9].x - 0.5;
+              const dy = rightHand[9].y - leftHand[9].y;
+
+              voxelGroup.rotation.y += dx * 0.05;
+              voxelGroup.rotation.x += dy * 0.05;
+
+              modeEl.textContent = "ROTATING";
+              modeEl.className = "ui-value active";
+            } else {
+              modeEl.textContent = "HOLD TO ROTATE";
+              modeEl.className = "ui-value";
+            }
+            return;
+          } else {
+            rotateTimer = 0;
+          }
+        } else {
+          resetTimer = rotateTimer = 0;
+        }
+
+        // =================================================================
+        // LEFT HAND: GRAB/MOVE
+        // =================================================================
+        let leftPinching = false;
+
+        if (leftHand) {
+          const lFist = isFist(leftHand);
+          leftPinching = isPinching(leftHand);
+          const handWorldPos = landmarkToWorld(leftHand[9]);
+
+          if (lFist) {
+            grabTimer += deltaTime;
+
+            const progress = Math.min(grabTimer / CONFIG.GRAB_HOLD, 1);
+            drawProgressCircle(progress, "#ff6600");
+
+            if (grabTimer >= CONFIG.GRAB_HOLD) {
+              if (!isGrabbing) {
+                grabOffset.copy(voxelGroup.position).sub(handWorldPos);
+                isGrabbing = true;
+              }
+              voxelGroup.position.copy(handWorldPos).add(grabOffset);
+              modeEl.textContent = "GRABBED";
+              modeEl.className = "ui-value warning";
+            } else {
+              modeEl.textContent = "GRABBING...";
+              modeEl.className = "ui-value";
+            }
+          } else {
+            isGrabbing = false;
+            grabTimer = 0;
+          }
+        }
+
+        // =================================================================
+        // RIGHT HAND: BUILD/ERASE
+        // =================================================================
+        if (rightHand && !isGrabbing) {
+          const indexTip = rightHand[8];
+          const rPinching = isPinching(rightHand);
+          const rPointing = isPointing(rightHand);
+          const rPalm = isPalm(rightHand);
+
+          // Get grid position
+          const worldPos = landmarkToWorld(indexTip);
+          const localPos = voxelGroup.worldToLocal(worldPos.clone());
+          const gx = snapToGrid(localPos.x);
+          const gy = snapToGrid(localPos.y);
+          const gz = snapToGrid(localPos.z);
+
+          // LEFT PINCH + RIGHT POINT = ERASE
+          if (leftPinching && rPointing && !rPalm) {
+            buildTimer = 0;
+            eraseTimer += deltaTime;
+
+            const progress = Math.min(eraseTimer / CONFIG.ERASE_HOLD, 1);
+            drawProgressCircle(progress, "#ff3366");
+
+            crosshair.visible = true;
+            crosshair.position.copy(
+              voxelGroup.localToWorld(new THREE.Vector3(gx, gy, gz)),
+            );
+            crosshair.material.color.setHex(CONFIG.eraseColor);
+
+            if (eraseTimer >= CONFIG.ERASE_HOLD) {
+              isErasing = true;
+              eraseVoxelAt(gx, gy, gz);
+              modeEl.textContent = "ERASING";
+              modeEl.className = "ui-value danger";
+            } else {
+              modeEl.textContent = "ERASE LOCK...";
+              modeEl.className = "ui-value warning";
+            }
+          }
+          // RIGHT PINCH = BUILD
+          else if (rPinching && !rPalm) {
+            eraseTimer = 0;
+            isErasing = false;
+            buildTimer += deltaTime;
+
+            const progress = Math.min(buildTimer / CONFIG.BUILD_HOLD, 1);
+            drawProgressCircle(progress, "#00ff88");
+
+            crosshair.visible = true;
+            crosshair.position.copy(
+              voxelGroup.localToWorld(new THREE.Vector3(gx, gy, gz)),
+            );
+            crosshair.material.color.setHex(CONFIG.crosshairColor);
+
+            if (buildTimer >= CONFIG.BUILD_HOLD) {
+              if (!isBuilding) {
+                startPinchPos = { x: gx, y: gy, z: gz };
+                sketchKeys.clear();
+                isBuilding = true;
+                activeAxis = null;
+              } else {
+                // Axis-locked drawing
+                const dx = Math.abs(gx - startPinchPos.x);
+                const dy = Math.abs(gy - startPinchPos.y);
+                const dz = Math.abs(gz - startPinchPos.z);
+
+                if (!activeAxis && (dx > 0.5 || dy > 0.5 || dz > 0.5)) {
+                  if (dx >= dy && dx >= dz) activeAxis = "x";
+                  else if (dy >= dx && dy >= dz) activeAxis = "y";
+                  else activeAxis = "z";
+                }
+
+                let tx = startPinchPos.x;
+                let ty = startPinchPos.y;
+                let tz = startPinchPos.z;
+
+                if (activeAxis === "x") tx = gx;
+                else if (activeAxis === "y") ty = gy;
+                else if (activeAxis === "z") tz = gz;
+
+                addSketchVoxel(tx, ty, tz);
+              }
+
+              modeEl.textContent = "BUILDING";
+              modeEl.className = "ui-value active";
+            } else {
+              modeEl.textContent = "BUILD LOCK...";
+              modeEl.className = "ui-value";
+            }
+          }
+          // PALM OPEN = COMMIT
+          else if (rPalm) {
+            if (isBuilding && sketchKeys.size > 0) {
+              commitSketch();
+            }
+            isBuilding = false;
+            isErasing = false;
+            buildTimer = eraseTimer = 0;
+            activeAxis = null;
+
+            modeEl.textContent = "NAVIGATE";
+            modeEl.className = "ui-value";
+            drawProgressCircle(0, "#fff");
+          } else {
+            // No gesture
+            if (!isBuilding && !isErasing) {
+              modeEl.textContent = "READY";
+              modeEl.className = "ui-value";
+              drawProgressCircle(0, "#fff");
+            }
+          }
+        }
+      }
+
+      // =============================================================================
+      // INITIALIZATION
+      // =============================================================================
+
+      // Block color selector
+      document.querySelectorAll(".block-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document
+            .querySelectorAll(".block-btn")
+            .forEach((b) => b.classList.remove("selected"));
+          btn.classList.add("selected");
+          currentBlockColor = parseInt(btn.dataset.color);
+        });
+      });
+
+      // MediaPipe Hands setup
+      const hands = new Hands({
+        locateFile: (file) =>
+          `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.8,
+        minTrackingConfidence: 0.8,
+      });
+
+      hands.onResults(onResults);
+
+      // Camera setup
+      const camera_feed = new Camera(videoElement, {
+        onFrame: async () => {
+          handCanvas.width = videoElement.videoWidth || 1280;
+          handCanvas.height = videoElement.videoHeight || 720;
+          await hands.send({ image: videoElement });
+        },
+        width: 1280,
+        height: 720,
+      });
+
+      camera_feed.start().then(() => {
+        loadingEl.classList.add("hidden");
+      });
+
+      // Animation loop
+      function animate() {
+        requestAnimationFrame(animate);
+
+        // FPS counter
+        frameCount++;
+        const now = performance.now();
+        if (now - lastFpsTime >= 1000) {
+          fpsEl.textContent = frameCount + " FPS";
+          frameCount = 0;
+          lastFpsTime = now;
+        }
+
+        renderer.render(scene, camera);
+      }
+      animate();
+
+      // Window resize
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Keyboard shortcuts
+      document.addEventListener("keydown", (e) => {
+        switch (e.key.toLowerCase()) {
+          case "r":
+            resetAll();
+            break;
+          case "g":
+            gridHelper.visible = !gridHelper.visible;
+            break;
+          case "1":
+          case "2":
+          case "3":
+          case "4":
+          case "5":
+          case "6":
+          case "7":
+            const btns = document.querySelectorAll(".block-btn");
+            const idx = parseInt(e.key) - 1;
+            if (btns[idx]) btns[idx].click();
+            break;
+        }
+      });
+
+      console.log("🧊 Voxel Architect initialized");
+      console.log("Controls: R=Reset, G=Toggle Grid, 1-7=Select Color");
+    </script>
+  </body>
+</html>
